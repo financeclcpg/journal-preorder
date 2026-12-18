@@ -89,6 +89,9 @@
     border: 1.5px dashed var(--line); border-radius: 12px; padding: 16px; text-align: center; background: #fff;
   }
   .file-name { margin-top: 8px; font-size: 14px; color: var(--muted); word-break: break-all; }
+  .free-note {
+    background: #fff8e6; border: 1px solid #f1dfae; border-radius: 10px; padding: 12px 14px;
+  }
   .hp { position: absolute; left: -9999px; }
   .error-msg { color: var(--error); font-size: 14px; margin-top: 6px; }
   .form-error {
@@ -145,6 +148,13 @@
     <fieldset>
       <legend>Your order</legend>
       <div class="field">
+        <span class="label">What would you like to do? <span class="req">*</span></span>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="orderType" value="Paid" required> Buy the 2027 journal (RM27 per book)</label>
+          <label class="choice"><input type="radio" name="orderType" value="Free (2026 journal completed)"> I completed my 2026 journal: claim my free 2027 journal</label>
+        </div>
+      </div>
+      <div class="field paid-only hidden" id="copiesField">
         <label for="copies">Number of copies <span class="req">*</span></label>
         <div class="qty">
           <button type="button" data-step="-1" aria-label="One fewer copy">−</button>
@@ -153,6 +163,15 @@
         </div>
         <div class="total"><span>Total</span><span id="totalText">RM27</span></div>
       </div>
+      <div class="field free-only hidden" id="proofField">
+        <div class="free-note">🎉 Well done for completing your 2026 journal! Upload a photo or short video of your completed journal, and you'll receive <strong>1 copy of the 2027 journal for free</strong>.</div>
+        <label for="proof" style="margin-top:14px">Photo or video of your completed 2026 journal <span class="req">*</span></label>
+        <p class="hint">A photo of the filled-in pages works best. Videos must be under 4 MB, so keep them to a few seconds.</p>
+        <div class="file-drop">
+          <input id="proof" name="proof" type="file" accept="image/*,video/*">
+          <div id="proofName" class="file-name"></div>
+        </div>
+      </div>
       <div class="field">
         <label for="remarks">Remarks</label>
         <p class="hint">Anything we should know, e.g. ordering on behalf of someone else.</p>
@@ -160,7 +179,7 @@
       </div>
     </fieldset>
 
-    <fieldset>
+    <fieldset class="paid-only hidden" id="paymentSection">
       <legend>Payment</legend>
       <div class="field">
         <span class="label">How will you pay? <span class="req">*</span></span>
@@ -216,6 +235,8 @@
   const form = document.getElementById('orderForm');
   const copies = document.getElementById('copies');
   const receipt = document.getElementById('receipt');
+  const proof = document.getElementById('proof');
+  const FREE = 'Free (2026 journal completed)';
   const fileName = document.getElementById('fileName');
   const formError = document.getElementById('formError');
   const submitBtn = document.getElementById('submitBtn');
@@ -242,6 +263,20 @@
     const p = form.querySelector('input[name=payment]:checked');
     return p ? p.value : '';
   }
+
+  function orderTypeValue() {
+    const t = form.querySelector('input[name=orderType]:checked');
+    return t ? t.value : '';
+  }
+  form.querySelectorAll('input[name=orderType]').forEach(r => r.addEventListener('change', () => {
+    const free = orderTypeValue() === FREE;
+    document.querySelectorAll('.paid-only').forEach(el => el.classList.toggle('hidden', free));
+    document.querySelectorAll('.free-only').forEach(el => el.classList.toggle('hidden', !free));
+  }));
+  proof.addEventListener('change', () => {
+    const f = proof.files[0];
+    document.getElementById('proofName').textContent = f ? f.name : '';
+  });
 
   receipt.addEventListener('change', () => {
     const f = receipt.files[0];
@@ -290,20 +325,32 @@
     const name = (data.get('name') || '').trim();
     const phone = (data.get('phone') || '').trim();
     const email = (data.get('email') || '').trim();
-    const n = qty();
-    const payment = paymentValue();
+    const orderType = orderTypeValue();
+    const free = orderType === FREE;
+    const n = free ? 1 : qty();
+    const payment = free ? '' : paymentValue();
 
     if (!name) return showError('Please enter your full name.');
     if (phone.replace(/\D/g, '').length < 9) return showError('Please enter a valid phone number.');
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showError('Please check your email address.');
-    if (!(n >= 1 && n <= 50)) return showError('Please enter between 1 and 50 copies.');
-    if (!payment) return showError('Please choose how you will pay.');
+    if (!orderType) return showError('Please choose whether you are buying or claiming a free journal.');
 
-    const f = receipt.files[0];
-    if (!f) return showError('Please upload your payment receipt.');
-    const ready = await prepareFile(f);
-    if (ready.size > MAX_FILE) return showError('Your receipt file is larger than 4 MB. Please upload a smaller screenshot.');
-    const receiptPayload = { filename: ready.name, contentType: ready.type || 'application/octet-stream', base64: await toBase64(ready) };
+    let receiptPayload = null, proofPayload = null;
+    if (free) {
+      const pf = proof.files[0];
+      if (!pf) return showError('Please upload a photo or video of your completed 2026 journal.');
+      const readyProof = await prepareFile(pf);
+      if (readyProof.size > MAX_FILE) return showError('Your file is larger than 4 MB. Please upload a photo, or a shorter video.');
+      proofPayload = { filename: readyProof.name, contentType: readyProof.type || 'application/octet-stream', base64: await toBase64(readyProof) };
+    } else {
+      if (!(n >= 1 && n <= 50)) return showError('Please enter between 1 and 50 copies.');
+      if (!payment) return showError('Please choose how you will pay.');
+      const f = receipt.files[0];
+      if (!f) return showError('Please upload your payment receipt.');
+      const ready = await prepareFile(f);
+      if (ready.size > MAX_FILE) return showError('Your receipt file is larger than 4 MB. Please upload a smaller screenshot.');
+      receiptPayload = { filename: ready.name, contentType: ready.type || 'application/octet-stream', base64: await toBase64(ready) };
+    }
 
     submitBtn.disabled = true;
     submitBtn.textContent = 'Submitting…';
@@ -314,8 +361,10 @@
         body: JSON.stringify({
           website: data.get('website') || '',
           name, phone, email,
+          orderType,
           copies: n,
           payment,
+          proof: proofPayload,
           remarks: (data.get('remarks') || '').trim(),
           receipt: receiptPayload
         })
@@ -326,7 +375,7 @@
       form.classList.add('hidden');
       document.getElementById('orderNo').textContent = out.orderNo ? 'Order no. #' + out.orderNo : '';
       document.getElementById('successDetail').textContent =
-        n + (n === 1 ? ' copy' : ' copies') + ' · ' + money(n * PRICE);
+        free ? '1 free copy · 2026 journal completed' : n + (n === 1 ? ' copy' : ' copies') + ' · ' + money(n * PRICE);
       document.getElementById('success').classList.remove('hidden');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
